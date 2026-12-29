@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Factory Maintenance</title>
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png">
+<meta name="theme-color" content="#14263a">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eef1f4;color:#14263a;font:16px/1.35 system-ui,sans-serif}
+header{background:#14263a;color:#fff;border-bottom:5px solid #e8a200;padding:16px;text-align:center}h1{margin:0;font-size:1.35rem}
+main{max-width:700px;margin:auto;padding:14px}
+button,input,textarea{font:inherit;border:1px solid #c5cfd9;border-radius:8px;padding:10px;background:#fff;color:#14263a;min-width:0;width:100%}
+button{font-weight:700;width:auto}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.grid.sub{grid-template-columns:repeat(2,minmax(0,1fr))}
+.grid button{min-height:96px;width:100%;border-top:4px solid #e8a200;padding:8px 4px}
+form{display:grid;gap:10px}label{display:grid;gap:4px;font-weight:700}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}.picks{display:flex;flex-wrap:wrap;gap:6px}
+#pub{background:#e8a200;border:0;width:100%;margin-bottom:12px}
+.card{background:#fff;border-radius:8px;padding:10px;margin:8px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.scroll{overflow-x:auto;background:#fff}table{border-collapse:collapse;font-size:13px}
+th,td{border:1px solid #000;padding:5px 7px;text-align:center}caption{text-align:left;font-weight:700;padding:8px;white-space:pre}
+[hidden]{display:none!important}
+</style></head><body>
+<header><h1>Factory Maintenance (WAP)</h1></header>
+<main>
+<p id="msg" role="status">Loading… The first time, you need internet.</p>
+<form id="login" hidden><label>Password<input type="password" id="pw" required></label><button>Open app</button></form>
+<div id="app" hidden>
+<button id="pub" type="button"></button>
+<p><button id="back" type="button">Back</button></p>
+<h2 id="title"></h2>
+<nav id="tiles"></nav>
+<form id="slip" autocomplete="off">
+<label>Machine name<input name="machine" required></label><div class="picks" data-for="machine"></div>
+<label>Supervisor<input name="supervisor" required></label><div class="picks" data-for="supervisor"></div>
+<div class="two"><label>Date<input type="date" name="date" required></label><label>Time<input type="time" name="time" required></label></div>
+<label>Description of complaints<textarea name="complaint" rows="3" required></textarea></label>
+<label>Action taken<textarea name="action" rows="3"></textarea></label>
+<label>Status<textarea name="status" rows="2"></textarea></label>
+<label>Spares consumed<textarea name="spares" rows="2"></textarea></label>
+<div class="two"><label>Completion date<input type="date" name="cdate"></label><label>Completion time<input type="time" name="ctime"></label></div>
+<label>Attended by<input name="attended"></label><div class="picks" data-for="attended"></div>
+<button>Save on this phone</button>
+</form>
+<div id="open"></div><div id="record"></div>
+</div></main>
+<script type="module">
+const V="https://www.gstatic.com/firebasejs/10.12.2/firebase-";
+const $=s=>document.querySelector(s);
+const make=(t,x="",c="")=>{const e=document.createElement(t);e.textContent=x;if(c)e.className=c;return e};
+const btn=(x,f)=>{const b=make("button",x);b.type="button";b.onclick=f;return b};
+const {initializeApp}=await import(V+"app.js");
+const A=await import(V+"auth.js"),F=await import(V+"firestore.js");
+const app=initializeApp({apiKey:"AIzaSyBUPS6PsIzEbAYxule6P5oNwPiJFzQsK6Y",authDomain:"factory-maintenance-5a784.firebaseapp.com",projectId:"factory-maintenance-5a784",appId:"1:508692317209:web:4d9560cdb5ca4b27045688"});
+const auth=A.getAuth(app),db=F.initializeFirestore(app,{localCache:F.persistentLocalCache()});
+const form=$("#slip"),msg=$("#msg"),HOME="Home",SLIP="Breakdown Intimation Slip",REC="Breakdown Record";
+const KIDS={[HOME]:["Maintenance Register","Schedule","Stock","Pending Work","Machine Details","Graph","Factory View","Upcoming Plan"],
+"Maintenance Register":["Breakdown Maintenance","Preventive Maintenance"],"Breakdown Maintenance":[SLIP,REC],
+"Preventive Maintenance":["Daily Check Sheet","PM Check Sheet","Weekly Check Sheet","Yearly Check Sheet","Calibration Record"]};
+let published={},editId=null,stop=null;
+const drafts=()=>JSON.parse(localStorage.getItem("drafts")||"{}");
+const keep=d=>localStorage.setItem("drafts",JSON.stringify(d));
+const all=()=>Object.entries({...published,...drafts()}).map(([id,s])=>({...s,id})).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
+const page=()=>decodeURIComponent(location.hash.slice(1))||HOME;
+const go=p=>location.hash=encodeURIComponent(p);
+const dmy=d=>d?d.split("-").reverse().join("-"):"";
+function fresh(){editId=null;form.reset();const d=new Date(),n=x=>String(x).padStart(2,"0");
+ form.elements.date.value=d.getFullYear()+"-"+n(d.getMonth()+1)+"-"+n(d.getDate());form.elements.time.value=n(d.getHours())+":"+n(d.getMinutes());picks()}
+function picks(key){
+ document.querySelectorAll(".picks").forEach(p=>p.replaceChildren());
+ if(!["machine","supervisor","attended"].includes(key))return;
+ const typed=form.elements[key].value.trim().toLowerCase();
+ const names=[...new Map(all().map(s=>s[key]).filter(Boolean).map(x=>[x.toLowerCase(),x])).values()];
+ $('[data-for="'+key+'"]').replaceChildren(...names.filter(x=>x.toLowerCase().includes(typed)&&x.toLowerCase()!==typed).map(x=>btn(x,()=>{form.elements[key].value=x;picks()})));
+}
+function render(){
+ const p=page(),kids=KIDS[p]||[];
+ $("#title").textContent=p===HOME?"":p;
+ $("#back").parentElement.hidden=p===HOME;
+ $("#tiles").className="grid"+(p===HOME?"":" sub");
+ $("#tiles").replaceChildren(...kids.map(k=>btn(k,()=>go(k))));
+ form.hidden=$("#open").hidden=p!==SLIP;$("#record").hidden=p!==REC;
+ if(!kids.length&&p!==SLIP&&p!==REC)$("#tiles").replaceChildren(make("p","This section is empty for now."));
+ const n=Object.keys(drafts()).length;$("#pub").textContent="Publish ("+n+" waiting)";
+ const list=all(),t=make("table");
+ t.append(make("caption","Title Name : Breakdown Register for Preparatory\nW.e.f (Date):    Rev No:    Rev Date:    Issue Date:"));
+ const row=(c,tag)=>{const r=t.insertRow();c.forEach(x=>r.append(make(tag,String(x))))};
+ row(["SN","Date","Machine Name / No","Machine Problem","Action Taken","Breakdown Time","Completion Date","Completion Time","Total Downtime (min)","Spare Consumed","Attended by"],"th");
+ const d=drafts();
+ list.forEach((s,i)=>row([(i+1)+(d[s.id]?" (draft)":""),dmy(s.date),s.machine,s.complaint,s.action,s.time,dmy(s.cdate),s.ctime,s.cdate&&s.ctime?Math.round((new Date(s.cdate+"T"+s.ctime)-new Date(s.date+"T"+s.time))/60000):"",s.spares,s.attended],"td"));
+ const w=make("div","","scroll");w.append(t);$("#record").replaceChildren(w);
+ $("#open").replaceChildren(make("h3","Open breakdowns"),...list.filter(s=>!(s.cdate&&s.ctime)).map(s=>{const c=make("div",s.machine+" · "+dmy(s.date)+" "+s.time+"\n"+s.complaint+"\n","card");
+  c.append(btn("Complete",()=>{fresh();editId=s.id;for(const f of form.elements)if(f.name)f.value=s[f.name]||"";scrollTo(0,0)}));return c}));
+}
+form.addEventListener("focusin",e=>{if(e.target.name)picks(e.target.name)});
+form.addEventListener("input",e=>picks(e.target.name));
+form.onsubmit=e=>{e.preventDefault();const s=Object.fromEntries(new FormData(form));for(const k in s)s[k]=s[k].trim();
+ if(s.cdate&&s.ctime&&s.cdate+s.ctime<s.date+s.time){msg.textContent="Not saved. Completion is earlier than the breakdown.";scrollTo(0,0);return}
+ const d=drafts();d[editId||crypto.randomUUID()]=s;keep(d);fresh();render();msg.textContent="Saved on this phone. Tap Publish to share it.";scrollTo(0,0)};
+$("#pub").onclick=async()=>{const sent=drafts(),ids=Object.keys(sent);
+ if(!ids.length){msg.textContent="Nothing to publish.";return}
+ if(!navigator.onLine){msg.textContent="No internet. Your drafts are still on this phone.";return}
+ $("#pub").disabled=true;msg.textContent="Publishing… keep the app open.";
+ try{const b=F.writeBatch(db);ids.slice(0,400).forEach(id=>b.set(F.doc(db,"slips",id),sent[id]));await b.commit();
+  const d=drafts();ids.slice(0,400).forEach(id=>{if(JSON.stringify(d[id])===JSON.stringify(sent[id]))delete d[id]});keep(d);msg.textContent="Published."}
+ catch(err){msg.textContent="Not published: "+err.code}
+ $("#pub").disabled=false;render()};
+$("#back").onclick=()=>go(Object.keys(KIDS).find(k=>KIDS[k].includes(page()))||HOME);
+addEventListener("hashchange",()=>{msg.textContent="";if(page()===SLIP)fresh();render()});
+$("#login").onsubmit=async e=>{e.preventDefault();msg.textContent="Checking…";
+ try{await A.signInWithEmailAndPassword(auth,"team@factory.app",$("#pw").value);$("#pw").value=""}
+ catch(err){msg.textContent=navigator.onLine?"Couldn’t log in. Check the password.":"You need internet to log in the first time."}};
+A.onAuthStateChanged(auth,user=>{msg.textContent="";$("#login").hidden=!!user;$("#app").hidden=!user;
+ if(stop){stop();stop=null}
+ if(user){fresh();render();stop=F.onSnapshot(F.collection(db,"slips"),snap=>{published=Object.fromEntries(snap.docs.map(d=>[d.id,d.data()]));render()},err=>msg.textContent="Couldn’t load data: "+err.code)}});
+if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js");
+</script></body></html>
