@@ -18,6 +18,8 @@ form{display:grid;gap:10px}label{display:grid;gap:4px;font-weight:700}
 .card{background:#fff;border-radius:8px;padding:10px;margin:8px 0;white-space:pre-wrap;overflow-wrap:anywhere}
 .scroll{overflow-x:auto;background:#fff}table{border-collapse:collapse;font-size:13px}
 th,td{border:1px solid #000;padding:5px 7px;text-align:center}caption{text-align:left;font-weight:700;padding:8px;white-space:pre}
+#sheet input{border:0;border-radius:0;padding:8px;width:130px}#sheet input[type=number]{width:70px}#sheet td{padding:0;white-space:nowrap}#sheet td button{border-radius:4px;padding:6px 12px;margin:2px}
+select{font:inherit;padding:10px;border-radius:8px;width:100%;min-width:0}
 [hidden]{display:none!important}
 </style></head><body>
 <header><h1>Factory Maintenance (WAP)</h1></header>
@@ -36,11 +38,14 @@ th,td{border:1px solid #000;padding:5px 7px;text-align:center}caption{text-align
 <label>Description of complaints<textarea name="complaint" rows="3" required></textarea></label>
 <label>Action taken<textarea name="action" rows="3"></textarea></label>
 <label>Status<textarea name="status" rows="2"></textarea></label>
-<label>Spares consumed<textarea name="spares" rows="2"></textarea></label>
+<label>Spare used from stock<select id="part"></select></label>
+<div class="two"><input id="num" type="number" min="1" value="1" aria-label="Quantity used"><button type="button" id="take">Add spare</button></div><div id="used"></div>
+<label>Other spares (not in stock list)<textarea name="spares" rows="2"></textarea></label>
 <div class="two"><label>Completion date<input type="date" name="cdate"></label><label>Completion time<input type="time" name="ctime"></label></div>
 <label>Attended by<input name="attended"></label><div class="picks" data-for="attended"></div>
 <button>Save on this phone</button>
 </form>
+<div id="stock"><p><input id="find" type="search" placeholder="🔍 Search"></p><div class="scroll" id="sheet"></div><p id="add"></p></div>
 <div id="open"></div><div id="record"></div>
 </div></main>
 <script type="module">
@@ -56,14 +61,35 @@ const form=$("#slip"),msg=$("#msg"),HOME="Home",SLIP="Breakdown Intimation Slip"
 const KIDS={[HOME]:["Maintenance Register","Schedule","Stock","Pending Work","Machine Details","Graph","Factory View","Upcoming Plan"],
 "Maintenance Register":["Breakdown Maintenance","Preventive Maintenance"],"Breakdown Maintenance":[SLIP,REC],
 "Preventive Maintenance":["Daily Check Sheet","PM Check Sheet","Weekly Check Sheet","Yearly Check Sheet","Calibration Record"]};
-let published={},editId=null,stop=null;
+let published={},editId=null,stop=null,parts={},used=[],stop2=null;
+const sd=()=>JSON.parse(localStorage.getItem("stock")||"{}");
+const keepS=d=>localStorage.setItem("stock",JSON.stringify(d));
+const edit=(id,fn)=>{const d=sd();d[id]=d[id]||{f:{},d:0};fn(d[id]);keepS(d);count()};
+const moved=(sent,id)=>{let n=0;for(const [k,v] of Object.entries(sent)){for(const u of v.used||[])if(u.id===id)n+=u.n;for(const u of published[k]?.used||[])if(u.id===id)n-=u.n}return n};
+const stockList=()=>{const d=sd(),out=[];for(const id of new Set([...Object.keys(parts),...Object.keys(d)])){const p=parts[id]||{},x=d[id]||{f:{},d:0};if(!x.del)out.push({machine:"",name:"",source:"",area:"",...p,...x.f,id,qty:(p.qty||0)+x.d-moved(drafts(),id)})}return out};
+const count=()=>$("#pub").textContent="Publish ("+(Object.keys(drafts()).length+Object.keys(sd()).length)+" waiting)";
+function sheet(){
+ if($("#sheet").contains(document.activeElement)&&document.activeElement.tagName==="INPUT")return;
+ const t=make("table"),h=t.insertRow();["Machine","Spare parts","Source","Stock area","Current stock","+ / −",""].forEach(x=>h.append(make("th",x)));
+ for(const p of stockList()){const r=t.insertRow();
+  const cell=(key,type)=>{const i=make("input");i.type=type||"text";i.value=p[key];i.setAttribute("aria-label",key);
+   i.onchange=()=>{if(key==="qty"){const now=stockList().find(x=>x.id===p.id).qty,v=Math.max(0,Math.round(Number(i.value)||0));edit(p.id,x=>x.d+=v-now);i.value=v}else edit(p.id,x=>x.f[key]=i.value.trim());find()};
+   r.insertCell().append(i)};
+  ["machine","name","source","area"].forEach(k=>cell(k));cell("qty","number");
+  const step=n=>{const now=stockList().find(x=>x.id===p.id).qty;if(now+n>=0)edit(p.id,x=>x.d+=n);document.activeElement.blur();sheet();find()};
+  r.insertCell().append(btn("+",()=>step(1)),btn("−",()=>step(-1)));
+  const del=btn("Delete",()=>{if(del.textContent==="Delete"){del.textContent="Sure?";return}edit(p.id,x=>x.del=true);sheet();find()});r.insertCell().append(del)}
+ $("#sheet").replaceChildren(t);find()}
+function find(){const q=$("#find").value.trim().toLowerCase();$("#sheet").querySelectorAll("tr").forEach((r,i)=>r.hidden=i>0&&![...r.querySelectorAll("input")].some(x=>x.value.toLowerCase().includes(q)))}
+function showUsed(){$("#used").replaceChildren(...used.map((u,i)=>{const c=make("div",u.name+" × "+u.n+"  ","card");c.append(btn("Remove",()=>{used.splice(i,1);showUsed()}));return c}))}
+function options(){const v=$("#part").value;$("#part").replaceChildren(new Option("Choose a part",""),...stockList().filter(p=>p.name).map(p=>new Option(p.name+" ("+p.machine+") – "+p.qty+" left",p.id)));$("#part").value=v}
 const drafts=()=>JSON.parse(localStorage.getItem("drafts")||"{}");
 const keep=d=>localStorage.setItem("drafts",JSON.stringify(d));
 const all=()=>Object.entries({...published,...drafts()}).map(([id,s])=>({...s,id})).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
 const page=()=>decodeURIComponent(location.hash.slice(1))||HOME;
 const go=p=>location.hash=encodeURIComponent(p);
 const dmy=d=>d?d.split("-").reverse().join("-"):"";
-function fresh(){editId=null;form.reset();const d=new Date(),n=x=>String(x).padStart(2,"0");
+function fresh(){editId=null;used=[];form.reset();showUsed();const d=new Date(),n=x=>String(x).padStart(2,"0");
  form.elements.date.value=d.getFullYear()+"-"+n(d.getMonth()+1)+"-"+n(d.getDate());form.elements.time.value=n(d.getHours())+":"+n(d.getMinutes());picks()}
 function picks(key){
  document.querySelectorAll(".picks").forEach(p=>p.replaceChildren());
@@ -79,38 +105,49 @@ function render(){
  $("#tiles").className="grid"+(p===HOME?"":" sub");
  $("#tiles").replaceChildren(...kids.map(k=>btn(k,()=>go(k))));
  form.hidden=$("#open").hidden=p!==SLIP;$("#record").hidden=p!==REC;
- if(!kids.length&&p!==SLIP&&p!==REC)$("#tiles").replaceChildren(make("p","This section is empty for now."));
- const n=Object.keys(drafts()).length;$("#pub").textContent="Publish ("+n+" waiting)";
+ if(!kids.length&&p!==SLIP&&p!==REC&&p!=="Stock")$("#tiles").replaceChildren(make("p","This section is empty for now."));
+ count();options();$("#stock").hidden=p!=="Stock";if(p==="Stock")sheet();
  const list=all(),t=make("table");
  t.append(make("caption","Title Name : Breakdown Register for Preparatory\nW.e.f (Date):    Rev No:    Rev Date:    Issue Date:"));
  const row=(c,tag)=>{const r=t.insertRow();c.forEach(x=>r.append(make(tag,String(x))))};
  row(["SN","Date","Machine Name / No","Machine Problem","Action Taken","Breakdown Time","Completion Date","Completion Time","Total Downtime (min)","Spare Consumed","Attended by"],"th");
  const d=drafts();
- list.forEach((s,i)=>row([(i+1)+(d[s.id]?" (draft)":""),dmy(s.date),s.machine,s.complaint,s.action,s.time,dmy(s.cdate),s.ctime,s.cdate&&s.ctime?Math.round((new Date(s.cdate+"T"+s.ctime)-new Date(s.date+"T"+s.time))/60000):"",s.spares,s.attended],"td"));
+ list.forEach((s,i)=>row([(i+1)+(d[s.id]?" (draft)":""),dmy(s.date),s.machine,s.complaint,s.action,s.time,dmy(s.cdate),s.ctime,s.cdate&&s.ctime?Math.round((new Date(s.cdate+"T"+s.ctime)-new Date(s.date+"T"+s.time))/60000):"",[...(s.used||[]).map(u=>u.name+" × "+u.n),s.spares].filter(Boolean).join(", "),s.attended],"td"));
  const w=make("div","","scroll");w.append(t);$("#record").replaceChildren(w);
  $("#open").replaceChildren(make("h3","Open breakdowns"),...list.filter(s=>!(s.cdate&&s.ctime)).map(s=>{const c=make("div",s.machine+" · "+dmy(s.date)+" "+s.time+"\n"+s.complaint+"\n","card");
-  c.append(btn("Complete",()=>{fresh();editId=s.id;for(const f of form.elements)if(f.name)f.value=s[f.name]||"";scrollTo(0,0)}));return c}));
+  c.append(btn("Complete",()=>{fresh();editId=s.id;for(const f of form.elements)if(f.name)f.value=s[f.name]||"";used=(s.used||[]).map(u=>({...u}));showUsed();scrollTo(0,0)}));return c}));
 }
 form.addEventListener("focusin",e=>{if(e.target.name)picks(e.target.name)});
 form.addEventListener("input",e=>picks(e.target.name));
 form.onsubmit=e=>{e.preventDefault();const s=Object.fromEntries(new FormData(form));for(const k in s)s[k]=s[k].trim();
  if(s.cdate&&s.ctime&&s.cdate+s.ctime<s.date+s.time){msg.textContent="Not saved. Completion is earlier than the breakdown.";scrollTo(0,0);return}
- const d=drafts();d[editId||crypto.randomUUID()]=s;keep(d);fresh();render();msg.textContent="Saved on this phone. Tap Publish to share it.";scrollTo(0,0)};
-$("#pub").onclick=async()=>{const sent=drafts(),ids=Object.keys(sent);
- if(!ids.length){msg.textContent="Nothing to publish.";return}
+ s.used=used;const d=drafts();d[editId||crypto.randomUUID()]=s;keep(d);fresh();render();msg.textContent="Saved on this phone. Tap Publish to share it.";scrollTo(0,0)};
+$("#pub").onclick=async()=>{const sent=drafts(),st=sd(),ids=Object.keys(sent),sids=[...new Set([...Object.keys(st),...ids.flatMap(k=>[...(sent[k].used||[]),...(published[k]?.used||[])].map(u=>u.id))])];
+ if(!ids.length&&!sids.length){msg.textContent="Nothing to publish.";return}
  if(!navigator.onLine){msg.textContent="No internet. Your drafts are still on this phone.";return}
+ if(ids.length+sids.length>450){msg.textContent="Too many changes at once. Ask for help before publishing.";return}
  $("#pub").disabled=true;msg.textContent="Publishing… keep the app open.";
- try{const b=F.writeBatch(db);ids.slice(0,400).forEach(id=>b.set(F.doc(db,"slips",id),sent[id]));await b.commit();
-  const d=drafts();ids.slice(0,400).forEach(id=>{if(JSON.stringify(d[id])===JSON.stringify(sent[id]))delete d[id]});keep(d);msg.textContent="Published."}
+ try{const b=F.writeBatch(db);
+  for(const id of sids){const x=st[id]||{f:{},d:0},ref=F.doc(db,"stock",id);if(x.del)b.delete(ref);else if(parts[id]||st[id])b.set(ref,{...x.f,qty:F.increment(x.d-moved(sent,id))},{merge:true})}
+  ids.forEach(id=>b.set(F.doc(db,"slips",id),sent[id]));await b.commit();
+  const d=drafts();ids.forEach(id=>{if(JSON.stringify(d[id])===JSON.stringify(sent[id]))delete d[id]});keep(d);
+  const n=sd();for(const id in st){if(JSON.stringify(n[id])===JSON.stringify(st[id]))delete n[id];else if(n[id])n[id].d-=st[id].d}keepS(n);msg.textContent="Published."}
  catch(err){msg.textContent="Not published: "+err.code}
  $("#pub").disabled=false;render()};
+$("#find").oninput=find;
+$("#add").append(btn("+ Add row",()=>{edit(crypto.randomUUID(),x=>x.f={machine:"",name:"",source:"",area:""});$("#find").value="";sheet()}));
+$("#take").onclick=()=>{const p=stockList().find(x=>x.id===$("#part").value),n=Math.round(Number($("#num").value));
+ if(!p||!(n>0)){msg.textContent="Choose a part and quantity.";scrollTo(0,0);return}
+ const old=used.find(u=>u.id===p.id),before=(drafts()[editId]||published[editId])?.used?.find(u=>u.id===p.id)?.n||0;
+ if((old?.n||0)+n>p.qty+before){msg.textContent="Not enough stock. Only "+p.qty+" left.";scrollTo(0,0);return}
+ if(old)old.n+=n;else used.push({id:p.id,name:p.name,n});msg.textContent="";showUsed()};
 $("#back").onclick=()=>go(Object.keys(KIDS).find(k=>KIDS[k].includes(page()))||HOME);
 addEventListener("hashchange",()=>{msg.textContent="";if(page()===SLIP)fresh();render()});
 $("#login").onsubmit=async e=>{e.preventDefault();msg.textContent="Checking…";
  try{await A.signInWithEmailAndPassword(auth,"team@factory.app",$("#pw").value);$("#pw").value=""}
  catch(err){msg.textContent=navigator.onLine?"Couldn’t log in. Check the password.":"You need internet to log in the first time."}};
 A.onAuthStateChanged(auth,user=>{msg.textContent="";$("#login").hidden=!!user;$("#app").hidden=!user;
- if(stop){stop();stop=null}
- if(user){fresh();render();stop=F.onSnapshot(F.collection(db,"slips"),snap=>{published=Object.fromEntries(snap.docs.map(d=>[d.id,d.data()]));render()},err=>msg.textContent="Couldn’t load data: "+err.code)}});
+ if(stop){stop();stop=null}if(stop2){stop2();stop2=null}
+ if(user){fresh();render();stop2=F.onSnapshot(F.collection(db,"stock"),snap=>{parts=Object.fromEntries(snap.docs.map(d=>[d.id,d.data()]));render()},err=>msg.textContent="Couldn’t load stock: "+err.code);stop=F.onSnapshot(F.collection(db,"slips"),snap=>{published=Object.fromEntries(snap.docs.map(d=>[d.id,d.data()]));render()},err=>msg.textContent="Couldn’t load data: "+err.code)}});
 if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js");
 </script></body></html>
